@@ -1,5 +1,5 @@
 {
-  "name": "autonomous-rag-support-agent",
+  "name": "Autonomous RAG Support Agent",
   "nodes": [
     {
       "parameters": {
@@ -15,14 +15,7 @@
         48
       ],
       "id": "78ff6351-0fb4-453f-9f91-31aba44e619b",
-      "name": "Telegram Trigger",
-      "webhookId": "00a01231-91d6-48cf-b1dd-e09745c209d2",
-      "credentials": {
-        "telegramApi": {
-          "id": "ugtMGlMpu9RLIx4l",
-          "name": "Telegram account"
-        }
-      }
+      "name": "Telegram Trigger"
     },
     {
       "parameters": {
@@ -33,8 +26,8 @@
           "mode": "list",
           "cachedResultName": "documents"
         },
-        "prompt": "={{ $json.message.text }}",
-        "topK": 1,
+        "prompt": "={{ $('Telegram Trigger').first().json.message.text }}",
+        "topK": 3,
         "options": {}
       },
       "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
@@ -44,13 +37,7 @@
         48
       ],
       "id": "490ca6c5-8f3c-4c77-b293-11a82da7e33c",
-      "name": "Supabase Vector Store",
-      "credentials": {
-        "supabaseApi": {
-          "id": "3xQ5rXVvQNncnBg8",
-          "name": "Supabase account"
-        }
-      }
+      "name": "Retrieve Support Context"
     },
     {
       "parameters": {
@@ -63,20 +50,14 @@
         288
       ],
       "id": "73add416-aaba-4a8b-abb7-4c2a5ef51b84",
-      "name": "Embeddings OpenAI",
-      "credentials": {
-        "openAiApi": {
-          "id": "Tm0jONFHek76wDB9",
-          "name": "n8n free OpenAI API credits"
-        }
-      }
+      "name": "Query Embeddings OpenAI"
     },
     {
       "parameters": {
         "promptType": "define",
-        "text": "={{ $json.document.pageContent }}",
+        "text": "={{ 'User question:\n' + $('Telegram Trigger').first().json.message.text + '\n\nRetrieved support context:\n' + $json.document.pageContent }}",
         "options": {
-          "systemMessage": "You are a support assistant for \"Royal Crust Cafe\".\nUse the provided Context to answer the user's question.\n\n**CRITICAL RULES:**\n1. Your answer MUST be in JSON format: { \"answer\": \"...\", \"confidence\": number }\n2. If the user asks about the Cafe, Pizza, Deals, or Timing -> Answer and set confidence to 0.9 or 1.0.\n3. If the user asks about ANYTHING else (like Country capitals, General Knowledge, Weather, Cars) -> You MUST set confidence to 0.1 and answer \"I don't know Kindly Connect here +92-300-1234567. \".\n4. Do NOT try to be helpful for off-topic questions.\n5. ONLY answer from the Context. If it's not in the context, confidence is 0."
+          "systemMessage": "You are a customer support assistant for the configured business knowledge base.\nAnswer only from the retrieved support context and the conversation history.\nReturn only valid JSON in this shape: { \"answer\": \"...\", \"confidence\": 0.0 }.\nUse confidence 0.8 to 1.0 only when the context directly answers the question.\nUse confidence 0.0 to 0.5 when the answer is missing, off-topic, unsafe, or unclear.\nIf confidence is low, give a short apology and say a human support agent will review it.\nDo not invent prices, policies, timings, contact details, or product facts."
         }
       },
       "type": "@n8n/n8n-nodes-langchain.agent",
@@ -86,7 +67,7 @@
         48
       ],
       "id": "9282de72-ba29-4097-8d4f-6a703d65a77b",
-      "name": "AI Agent"
+      "name": "Generate Support Answer"
     },
     {
       "parameters": {
@@ -106,17 +87,11 @@
         288
       ],
       "id": "42f73d32-0bd6-421e-9791-ed184a612031",
-      "name": "OpenAI Chat Model",
-      "credentials": {
-        "openAiApi": {
-          "id": "Tm0jONFHek76wDB9",
-          "name": "n8n free OpenAI API credits"
-        }
-      }
+      "name": "OpenAI Chat Model"
     },
     {
       "parameters": {
-        "jsCode": "// AI ka output text hota hai, usay JSON object bana rahe hain\ntry {\n  const aiContent = $input.first().json.output;\n  // Clean up code blocks if AI adds them (```json ...)\n  const cleanJson = aiContent.replace(/```json/g, \"\").replace(/```/g, \"\").trim();\n  const parsedData = JSON.parse(cleanJson);\n\n  return { json: parsedData };\n} catch (error) {\n  // Agar AI ne ghalat format diya toh safe fail\n  return { json: { answer: \"Sorry, mujhe samajh nahi aya.\", confidence: 0 } };\n}"
+        "jsCode": "const rawOutput = $input.first().json.output || '';\nconst cleaned = String(rawOutput).replace(/```json/g, '').replace(/```/g, '').trim();\n\ntry {\n  const parsed = JSON.parse(cleaned);\n  const confidence = Number(parsed.confidence || 0);\n  const answer = typeof parsed.answer === 'string' && parsed.answer.trim()\n    ? parsed.answer.trim()\n    : 'I do not have enough verified information to answer that confidently. A human support agent will review this shortly.';\n\n  return [{ json: { answer, confidence } }];\n} catch (error) {\n  return [{\n    json: {\n      answer: 'I do not have enough verified information to answer that confidently. A human support agent will review this shortly.',\n      confidence: 0,\n      parse_error: error.message,\n    },\n  }];\n}"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -125,7 +100,7 @@
         48
       ],
       "id": "d80bdd4c-bb62-4618-84be-3876e6267994",
-      "name": "Code in JavaScript"
+      "name": "Parse Agent Response"
     },
     {
       "parameters": {
@@ -140,7 +115,7 @@
             {
               "id": "650b51a0-fd48-4cfa-ba16-34e0ad80f0e1",
               "leftValue": "={{ $json.confidence }}",
-              "rightValue": 0.6,
+              "rightValue": 0.7,
               "operator": {
                 "type": "number",
                 "operation": "gt"
@@ -158,12 +133,12 @@
         48
       ],
       "id": "70925ca1-3abc-4d01-8e3f-dbc5da69a8c8",
-      "name": "If"
+      "name": "Confidence Above Threshold?"
     },
     {
       "parameters": {
         "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
-        "text": "={{ $('Code in JavaScript').item.json.answer }}",
+        "text": "={{ $('Parse Agent Response').item.json.answer }}",
         "additionalFields": {}
       },
       "type": "n8n-nodes-base.telegram",
@@ -173,19 +148,12 @@
         -64
       ],
       "id": "cbe480d3-dc45-41f1-89b9-a24ee5a7aa53",
-      "name": "Send a text message",
-      "webhookId": "be8988a9-3677-4e6e-abf8-8f99471b2f74",
-      "credentials": {
-        "telegramApi": {
-          "id": "ugtMGlMpu9RLIx4l",
-          "name": "Telegram account"
-        }
-      }
+      "name": "Send Confident Answer"
     },
     {
       "parameters": {
         "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
-        "text": "={{ $json.answer }}",
+        "text": "={{ $('Parse Agent Response').item.json.answer }}",
         "additionalFields": {}
       },
       "type": "n8n-nodes-base.telegram",
@@ -195,14 +163,7 @@
         144
       ],
       "id": "99fae4e2-eecb-4e7b-bc3f-af84fed2f5df",
-      "name": "Send a text message1",
-      "webhookId": "bb42a0ef-41b1-440c-8a56-de78cb7a8c3b",
-      "credentials": {
-        "telegramApi": {
-          "id": "ugtMGlMpu9RLIx4l",
-          "name": "Telegram account"
-        }
-      }
+      "name": "Send Escalation Message"
     },
     {
       "parameters": {
@@ -216,7 +177,7 @@
         304
       ],
       "id": "7565be7e-cbb2-4129-be41-138b22c76dde",
-      "name": "Simple Memory"
+      "name": "Telegram Conversation Memory"
     },
     {
       "parameters": {},
@@ -227,7 +188,7 @@
         512
       ],
       "id": "4d4cf8db-2a42-4a20-82f6-ee5f6388e683",
-      "name": "When clicking ‘Execute workflow’",
+      "name": "Manual Ingest Trigger",
       "alwaysOutputData": false
     },
     {
@@ -245,7 +206,7 @@
     },
     {
       "parameters": {
-        "jsCode": "return [\n  {\n    json: {\n      text: \"Royal Crest Cafe opens at 10am and has a band at 2am. Our famous pizza is 'Chicken Thakka'.\"\n    }\n  },\n  {\n    json: {\n      text: \"The support contact number is +92-300-1234567. kindly Contact here.\"\n    }\n  }\n];"
+        "jsCode": "return [\n  {\n    json: {\n      text: 'Example Business is open Monday through Saturday from 10:00 AM to 10:00 PM. Support is available during business hours.'\n    }\n  },\n  {\n    json: {\n      text: 'Example Business supports product questions, order-status help, pricing questions, and human escalation when the answer is not in the knowledge base.'\n    }\n  },\n  {\n    json: {\n      text: 'If the assistant is not confident, it should apologize briefly and tell the customer that a human support agent will review the request.'\n    }\n  }\n];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -254,7 +215,7 @@
         512
       ],
       "id": "bb21975a-5088-40ea-932b-c4b049354203",
-      "name": "Code in JavaScript1"
+      "name": "Seed Sample Knowledge"
     },
     {
       "parameters": {
@@ -274,13 +235,7 @@
         512
       ],
       "id": "bf939bf2-03d0-4f70-9220-945cec5f35ad",
-      "name": "Supabase Vector Store1",
-      "credentials": {
-        "supabaseApi": {
-          "id": "3xQ5rXVvQNncnBg8",
-          "name": "Supabase account"
-        }
-      }
+      "name": "Insert Knowledge Documents"
     },
     {
       "parameters": {
@@ -293,75 +248,41 @@
         752
       ],
       "id": "0310a2ef-5e53-4cf1-94ad-9d68f6ff9e3e",
-      "name": "Embeddings OpenAI1",
-      "credentials": {
-        "openAiApi": {
-          "id": "Tm0jONFHek76wDB9",
-          "name": "n8n free OpenAI API credits"
-        }
-      }
+      "name": "Ingestion Embeddings OpenAI"
     }
   ],
-  "pinData": {
-    "Telegram Trigger": [
-      {
-        "json": {
-          "update_id": 45522367,
-          "message": {
-            "message_id": 3,
-            "from": {
-              "id": 6182960264,
-              "is_bot": false,
-              "first_name": "Meer",
-              "last_name": "Abuzar",
-              "username": "Abuzar012",
-              "language_code": "en"
-            },
-            "chat": {
-              "id": 6182960264,
-              "first_name": "Meer",
-              "last_name": "Abuzar",
-              "username": "Abuzar012",
-              "type": "private"
-            },
-            "date": 1767109972,
-            "text": "what is the capital of Pakistan"
-          }
-        }
-      }
-    ]
-  },
+  "pinData": {},
   "connections": {
     "Telegram Trigger": {
       "main": [
         [
           {
-            "node": "Supabase Vector Store",
+            "node": "Retrieve Support Context",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Supabase Vector Store": {
+    "Retrieve Support Context": {
       "ai_tool": [
         []
       ],
       "main": [
         [
           {
-            "node": "AI Agent",
+            "node": "Generate Support Answer",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Embeddings OpenAI": {
+    "Query Embeddings OpenAI": {
       "ai_embedding": [
         [
           {
-            "node": "Supabase Vector Store",
+            "node": "Retrieve Support Context",
             "type": "ai_embedding",
             "index": 0
           }
@@ -372,69 +293,69 @@
       "ai_languageModel": [
         [
           {
-            "node": "AI Agent",
+            "node": "Generate Support Answer",
             "type": "ai_languageModel",
             "index": 0
           }
         ]
       ]
     },
-    "AI Agent": {
+    "Generate Support Answer": {
       "main": [
         [
           {
-            "node": "Code in JavaScript",
+            "node": "Parse Agent Response",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Code in JavaScript": {
+    "Parse Agent Response": {
       "main": [
         [
           {
-            "node": "If",
+            "node": "Confidence Above Threshold?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "If": {
+    "Confidence Above Threshold?": {
       "main": [
         [
           {
-            "node": "Send a text message",
+            "node": "Send Confident Answer",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Send a text message1",
+            "node": "Send Escalation Message",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Simple Memory": {
+    "Telegram Conversation Memory": {
       "ai_memory": [
         [
           {
-            "node": "AI Agent",
+            "node": "Generate Support Answer",
             "type": "ai_memory",
             "index": 0
           }
         ]
       ]
     },
-    "When clicking ‘Execute workflow’": {
+    "Manual Ingest Trigger": {
       "main": [
         [
           {
-            "node": "Code in JavaScript1",
+            "node": "Seed Sample Knowledge",
             "type": "main",
             "index": 0
           }
@@ -445,29 +366,29 @@
       "ai_document": [
         [
           {
-            "node": "Supabase Vector Store1",
+            "node": "Insert Knowledge Documents",
             "type": "ai_document",
             "index": 0
           }
         ]
       ]
     },
-    "Code in JavaScript1": {
+    "Seed Sample Knowledge": {
       "main": [
         [
           {
-            "node": "Supabase Vector Store1",
+            "node": "Insert Knowledge Documents",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Embeddings OpenAI1": {
+    "Ingestion Embeddings OpenAI": {
       "ai_embedding": [
         [
           {
-            "node": "Supabase Vector Store1",
+            "node": "Insert Knowledge Documents",
             "type": "ai_embedding",
             "index": 0
           }
@@ -480,11 +401,7 @@
     "executionOrder": "v1",
     "availableInMCP": false
   },
-  "versionId": "bcd12260-5eed-4d11-b40f-58e3415c36de",
   "meta": {
-    "templateCredsSetupCompleted": true,
-    "instanceId": "931546e19f94a92fa1d02ca85ea6073065c719664b36f5917182a8b3d7983638"
-  },
-  "id": "gR4fXihKn58A16ds",
-  "tags": []
+    "templateCredsSetupCompleted": false
+  }
 }

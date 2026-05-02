@@ -1,0 +1,28 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+credentials*.json
+*credentials*.json
+secrets/
+
+# n8n local data
+.n8n/
+n8n*.db
+n8n*.sqlite
+
+# Generated exports and logs
+exports/
+output/
+tmp/
+*.log
+*.jsonl
+
+# Dependencies and caches
+node_modules/
+.cache/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
